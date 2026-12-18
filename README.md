@@ -39,6 +39,7 @@ On Windows, after configuring the SDK and Spotify client ID:
 
 ```powershell
 .\gradlew.bat testDebugUnitTest
+.\gradlew.bat lintDebug
 .\gradlew.bat assembleDebug
 ```
 
