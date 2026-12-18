@@ -1,0 +1,6 @@
+# Copy to local.properties and set values for your machine and Spotify app.
+sdk.dir=C:/Users/YOUR_NAME/AppData/Local/Android/Sdk
+spotifyClientId=YOUR_SPOTIFY_CLIENT_ID
+spotifyRedirectUri=coverspotify://callback
+spotifyRedirectScheme=coverspotify
+spotifyRedirectHost=callback

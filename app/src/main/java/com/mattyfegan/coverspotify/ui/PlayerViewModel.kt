@@ -1,0 +1,219 @@
+package com.mattyfegan.coverspotify.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mattyfegan.coverspotify.BuildConfig
+import com.mattyfegan.coverspotify.data.AppSection
+import com.mattyfegan.coverspotify.data.LyricsDocument
+import com.mattyfegan.coverspotify.data.LyricsRepository
+import com.mattyfegan.coverspotify.data.PlayerSnapshot
+import com.mattyfegan.coverspotify.data.PlayerUiState
+import com.mattyfegan.coverspotify.data.SpotifyApi
+import com.mattyfegan.coverspotify.data.SpotifyAuth
+import com.mattyfegan.coverspotify.data.SpotifyPlaylist
+import com.mattyfegan.coverspotify.data.SpotifyRemoteController
+import com.mattyfegan.coverspotify.data.SpotifyTrack
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+    private val auth = SpotifyAuth(
+        application,
+        BuildConfig.SPOTIFY_CLIENT_ID,
+        BuildConfig.SPOTIFY_REDIRECT_URI,
+    )
+    private val api = SpotifyApi(auth)
+    private val lyricsRepository = LyricsRepository(application)
+    private val remote = SpotifyRemoteController(
+        context = application,
+        clientId = BuildConfig.SPOTIFY_CLIENT_ID,
+        redirectUri = BuildConfig.SPOTIFY_REDIRECT_URI,
+        onPlayerState = ::onPlayerState,
+        onConnectionChanged = ::onConnectionChanged,
+    )
+
+    private val mutableState = MutableStateFlow(
+        PlayerUiState(webAuthorized = auth.isSignedIn()),
+    )
+    val state: StateFlow<PlayerUiState> = mutableState.asStateFlow()
+    private var searchJob: Job? = null
+    private var lyricsJob: Job? = null
+
+    fun connectRemote() = remote.connect()
+
+    fun disconnectRemote() = remote.disconnect()
+
+    fun authorizationUri(): Uri? {
+        val uri = auth.authorizationUri()
+        if (uri == null) showMessage("Set spotifyClientId in local.properties first.")
+        return uri
+    }
+
+    fun handleAuthorizationRedirect(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { auth.handleRedirect(uri) }
+                .onSuccess {
+                    mutableState.update { it.copy(webAuthorized = true, message = "Spotify connected.") }
+                    loadPlaylists()
+                    state.value.player?.let(::loadLyrics)
+                }
+                .onFailure { showMessage(it.message ?: "Spotify sign-in failed.") }
+        }
+    }
+
+    fun signOut() {
+        auth.signOut()
+        mutableState.update {
+            it.copy(
+                webAuthorized = false,
+                playlists = emptyList(),
+                playlistTracks = null,
+                selectedPlaylist = null,
+                searchResults = emptyList(),
+                message = "Spotify account disconnected.",
+            )
+        }
+    }
+
+    fun setSection(section: AppSection) {
+        mutableState.update { it.copy(section = section, showLyrics = false) }
+        if (section == AppSection.LIBRARY && state.value.webAuthorized) loadPlaylists()
+    }
+
+    fun setShowLyrics(show: Boolean) {
+        mutableState.update { it.copy(showLyrics = show) }
+    }
+
+    fun search(query: String) {
+        mutableState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        if (query.isBlank() || !state.value.webAuthorized) {
+            mutableState.update { it.copy(searchResults = emptyList(), searchLoading = false) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(300)
+            mutableState.update { it.copy(searchLoading = true) }
+            runCatching { api.searchTracks(query) }
+                .onSuccess { results ->
+                    mutableState.update { it.copy(searchResults = results, searchLoading = false) }
+                }
+                .onFailure {
+                    mutableState.update { it.copy(searchLoading = false) }
+                    showMessage(it.message ?: "Spotify search failed.")
+                }
+        }
+    }
+
+    fun loadPlaylists() {
+        if (!state.value.webAuthorized) return
+        viewModelScope.launch {
+            runCatching { api.playlists() }
+                .onSuccess { playlists ->
+                    mutableState.update { it.copy(playlists = playlists, playlistTracks = null) }
+                }
+                .onFailure { showMessage(it.message ?: "Could not load playlists.") }
+        }
+    }
+
+    fun openPlaylist(playlist: SpotifyPlaylist) {
+        mutableState.update { it.copy(selectedPlaylist = playlist, playlistTracks = emptyList()) }
+        viewModelScope.launch {
+            runCatching { api.playlistTracks(playlist.id) }
+                .onSuccess { tracks ->
+                    mutableState.update {
+                        if (it.selectedPlaylist?.id == playlist.id) it.copy(playlistTracks = tracks) else it
+                    }
+                }
+                .onFailure { showMessage(it.message ?: "Could not open this playlist.") }
+        }
+    }
+
+    fun closePlaylist() {
+        mutableState.update { it.copy(selectedPlaylist = null, playlistTracks = null) }
+    }
+
+    fun addTrackToPlaylist(track: SpotifyTrack, playlist: SpotifyPlaylist) {
+        viewModelScope.launch {
+            runCatching { api.addTrackToPlaylist(playlist.id, track.uri) }
+                .onSuccess { showMessage("Added to ${playlist.name}.") }
+                .onFailure { showMessage(it.message ?: "Could not add the track.") }
+        }
+    }
+
+    fun playTrack(track: SpotifyTrack) {
+        remote.play(track.uri)
+        setSection(AppSection.PLAYER)
+    }
+
+    fun togglePlayback() = remote.togglePlayback(state.value.player?.isPlaying == true)
+
+    fun skipNext() = remote.skipNext()
+
+    fun skipPrevious() = remote.skipPrevious()
+
+    fun seekTo(positionMs: Long) = remote.seekTo(positionMs)
+
+    fun clearMessage() {
+        mutableState.update { it.copy(message = null) }
+    }
+
+    private fun onConnectionChanged(connected: Boolean, error: String?) {
+        mutableState.update {
+            it.copy(
+                connected = connected,
+                player = if (connected) it.player else null,
+                message = error ?: it.message,
+            )
+        }
+    }
+
+    private fun onPlayerState(player: PlayerSnapshot) {
+        val changedTrack = state.value.player?.trackUri != player.trackUri
+        mutableState.update {
+            it.copy(
+                connected = true,
+                player = player,
+                lyrics = if (changedTrack) null else it.lyrics,
+                lyricsLoading = if (changedTrack) true else it.lyricsLoading,
+                showLyrics = if (changedTrack) false else it.showLyrics,
+            )
+        }
+        if (changedTrack) loadLyrics(player)
+    }
+
+    private fun loadLyrics(player: PlayerSnapshot) {
+        if (player.trackUri.isBlank()) return
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            val result: LyricsDocument? = runCatching {
+                lyricsRepository.lyricsFor(
+                    trackUri = player.trackUri,
+                    title = player.title,
+                    artist = player.artist,
+                    album = player.album,
+                    durationMs = player.durationMs,
+                )
+            }.getOrNull()
+            if (state.value.player?.trackUri == player.trackUri) {
+                mutableState.update { it.copy(lyrics = result, lyricsLoading = false) }
+            }
+        }
+    }
+
+    private fun showMessage(message: String) {
+        mutableState.update { it.copy(message = message) }
+    }
+
+    override fun onCleared() {
+        remote.disconnect()
+        super.onCleared()
+    }
+}

@@ -1,0 +1,912 @@
+package com.mattyfegan.coverspotify.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mattyfegan.coverspotify.data.AppSection
+import com.mattyfegan.coverspotify.data.LrcParser
+import com.mattyfegan.coverspotify.data.PlayerSnapshot
+import com.mattyfegan.coverspotify.data.PlayerUiState
+import com.mattyfegan.coverspotify.data.SpotifyPlaylist
+import com.mattyfegan.coverspotify.data.SpotifyTrack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.net.URL
+import kotlin.math.abs
+
+private val Ink = Color(0xFF10110E)
+private val Lime = Color(0xFFD8FF69)
+private val MutedWhite = Color(0xBFFFFFFF)
+
+@Composable
+fun CoverPlayerApp(
+    viewModel: PlayerViewModel,
+    onSpotifyLogin: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    var pendingTrack by remember { mutableStateOf<SpotifyTrack?>(null) }
+
+    LaunchedEffect(state.message) {
+        if (state.message != null) {
+            delay(2_800)
+            viewModel.clearMessage()
+        }
+    }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Lime,
+            onPrimary = Ink,
+            background = Ink,
+            surface = Color(0xFF1B1D18),
+            onSurface = Color.White,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AlbumArtBackdrop(state.player?.art)
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Black.copy(alpha = 0.28f),
+                            0.45f to Color.Black.copy(alpha = 0.38f),
+                            1f to Color.Black.copy(alpha = 0.88f),
+                        ),
+                    ),
+                ),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                Header(
+                    connected = state.connected,
+                    webAuthorized = state.webAuthorized,
+                    onSpotifyLogin = onSpotifyLogin,
+                )
+                MainContent(
+                    state = state,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    onSearch = viewModel::search,
+                    onPlayTrack = viewModel::playTrack,
+                    onAddTrack = { pendingTrack = it },
+                    onOpenPlaylist = viewModel::openPlaylist,
+                    onClosePlaylist = viewModel::closePlaylist,
+                    onSpotifyLogin = onSpotifyLogin,
+                )
+                if (state.section == AppSection.PLAYER) {
+                    PlayerControls(
+                        player = state.player,
+                        lyricsAvailable = state.lyrics?.let {
+                            it.synced.isNotEmpty() || !it.plain.isNullOrBlank()
+                        } == true,
+                        showLyrics = state.showLyrics,
+                        onToggleLyrics = { viewModel.setShowLyrics(!state.showLyrics) },
+                        onTogglePlayback = viewModel::togglePlayback,
+                        onNext = viewModel::skipNext,
+                        onPrevious = viewModel::skipPrevious,
+                        onSeek = viewModel::seekTo,
+                    )
+                }
+                BottomNavigation(
+                    selected = state.section,
+                    onSelect = viewModel::setSection,
+                )
+            }
+
+            state.message?.let { message ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 54.dp, start = 16.dp, end = 16.dp),
+                    color = Color(0xEE20221D),
+                    shape = RoundedCornerShape(18.dp),
+                    tonalElevation = 8.dp,
+                ) {
+                    Text(
+                        text = message,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            pendingTrack?.let { track ->
+                AddToPlaylistDialog(
+                    track = track,
+                    playlists = state.playlists,
+                    onDismiss = { pendingTrack = null },
+                    onChoose = { playlist ->
+                        viewModel.addTrackToPlaylist(track, playlist)
+                        pendingTrack = null
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumArtBackdrop(bitmap: Bitmap?) {
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF394238), Ink)))) {
+        bitmap?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().blur(36.dp).graphicsLayer {
+                    scaleX = 1.18f
+                    scaleY = 1.18f
+                },
+                contentScale = ContentScale.Crop,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    connected: Boolean,
+    webAuthorized: Boolean,
+    onSpotifyLogin: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(9.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) Lime else Color(0xFF9A9A90)),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (connected) "CONNECTED" else "COVER PLAYER",
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedWhite,
+                letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (!webAuthorized) {
+            TextButton(
+                onClick = onSpotifyLogin,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 10.dp,
+                    vertical = 0.dp,
+                ),
+            ) {
+                Text("SIGN IN", color = Lime, fontSize = 11.sp, letterSpacing = 1.sp)
+            }
+        } else {
+            Text(
+                "SPOTIFY",
+                color = MutedWhite,
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.5.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainContent(
+    state: PlayerUiState,
+    modifier: Modifier,
+    onSearch: (String) -> Unit,
+    onPlayTrack: (SpotifyTrack) -> Unit,
+    onAddTrack: (SpotifyTrack) -> Unit,
+    onOpenPlaylist: (SpotifyPlaylist) -> Unit,
+    onClosePlaylist: () -> Unit,
+    onSpotifyLogin: () -> Unit,
+) {
+    Box(modifier = modifier) {
+        when (state.section) {
+            AppSection.PLAYER -> {
+                if (state.showLyrics) {
+                    LyricsPanel(
+                        state = state,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    NowPlayingInfo(
+                        player = state.player,
+                        connected = state.connected,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            AppSection.SEARCH -> SearchPanel(
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                onSearch = onSearch,
+                onPlayTrack = onPlayTrack,
+                onAddTrack = onAddTrack,
+                onSpotifyLogin = onSpotifyLogin,
+            )
+            AppSection.LIBRARY -> LibraryPanel(
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                onOpenPlaylist = onOpenPlaylist,
+                onClosePlaylist = onClosePlaylist,
+                onPlayTrack = onPlayTrack,
+                onSpotifyLogin = onSpotifyLogin,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingInfo(
+    player: PlayerSnapshot?,
+    connected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        if (player == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("♫", color = Lime, fontSize = 54.sp, fontWeight = FontWeight.Light)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (connected) "Nothing playing" else "Connect to Spotify",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (connected) "Start a track in Spotify and it will appear here."
+                    else "Open Spotify, then return here to control playback.",
+                    color = MutedWhite,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+            ) {
+                Text(
+                    text = player.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = player.artist,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MutedWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (player.album.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = player.album,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedWhite.copy(alpha = 0.76f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsPanel(
+    state: PlayerUiState,
+    modifier: Modifier = Modifier,
+) {
+    val player = state.player
+    val document = state.lyrics
+    val lines = document?.synced.orEmpty()
+    var positionMs by remember(player?.trackUri) {
+        mutableLongStateOf(player?.positionMs ?: 0L)
+    }
+    LaunchedEffect(player?.trackUri, player?.isPlaying) {
+        while (true) {
+            delay(180)
+            if (player?.isPlaying == true) {
+                positionMs = (positionMs + 180).coerceAtMost(player.durationMs)
+            }
+        }
+    }
+    LaunchedEffect(player?.positionMs, player?.trackUri) {
+        if (player != null && abs(positionMs - player.positionMs) > 1_500L) {
+            positionMs = player.positionMs
+        }
+    }
+    val activeIndex = LrcParser.activeLineIndex(lines, positionMs)
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex)
+    }
+
+    when {
+        state.lyricsLoading -> Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Lime, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+        }
+        lines.isNotEmpty() -> LazyColumn(
+            state = listState,
+            modifier = modifier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 32.dp,
+                bottom = 24.dp,
+                start = 2.dp,
+                end = 2.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(lines) { index, line ->
+                Text(
+                    text = line.text.ifBlank { "♪" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = if (index == activeIndex) FontWeight.Bold else FontWeight.Medium,
+                    color = if (index == activeIndex) Lime else Color.White.copy(alpha = 0.62f),
+                    modifier = Modifier.fillMaxWidth()
+                        .graphicsLayer { alpha = if (index == activeIndex) 1f else 0.82f },
+                )
+            }
+        }
+        !document?.plain.isNullOrBlank() -> LazyColumn(
+            modifier = modifier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 32.dp),
+        ) {
+            item {
+                Text(
+                    document?.plain.orEmpty(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    lineHeight = 30.sp,
+                )
+            }
+        }
+        else -> Box(modifier, contentAlignment = Alignment.Center) {
+            Text("No lyrics found for this track.", color = MutedWhite)
+        }
+    }
+}
+
+@Composable
+private fun PlayerControls(
+    player: PlayerSnapshot?,
+    lyricsAvailable: Boolean,
+    showLyrics: Boolean,
+    onToggleLyrics: () -> Unit,
+    onTogglePlayback: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    var positionMs by remember(player?.trackUri) {
+        mutableLongStateOf(player?.positionMs ?: 0L)
+    }
+    var isSeeking by remember(player?.trackUri) { mutableStateOf(false) }
+    LaunchedEffect(player?.trackUri, player?.isPlaying) {
+        while (true) {
+            delay(180)
+            if (!isSeeking && player?.isPlaying == true) {
+                positionMs = (positionMs + 180).coerceAtMost(player.durationMs)
+            }
+        }
+    }
+    LaunchedEffect(player?.positionMs, player?.trackUri) {
+        if (!isSeeking && player != null && abs(positionMs - player.positionMs) > 1_500L) {
+            positionMs = player.positionMs
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (showLyrics) "LYRICS" else "NOW PLAYING",
+                color = MutedWhite,
+                fontSize = 10.sp,
+                letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            TextButton(
+                onClick = onToggleLyrics,
+                enabled = lyricsAvailable,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 12.dp,
+                    vertical = 2.dp,
+                ),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = Lime,
+                    disabledContentColor = MutedWhite.copy(alpha = 0.45f),
+                ),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Text(
+                    when {
+                        !lyricsAvailable -> "NO LYRICS"
+                        showLyrics -> "ARTWORK  ◇"
+                        else -> "LYRICS  ♪"
+                    },
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        Slider(
+            value = positionMs.toFloat().coerceIn(0f, (player?.durationMs ?: 0L).toFloat().coerceAtLeast(1f)),
+            onValueChange = {
+                isSeeking = true
+                positionMs = it.toLong()
+            },
+            onValueChangeFinished = {
+                onSeek(positionMs)
+                isSeeking = false
+            },
+            valueRange = 0f..(player?.durationMs ?: 0L).toFloat().coerceAtLeast(1f),
+            enabled = player != null,
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = Lime,
+                activeTrackColor = Lime,
+                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+            ),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(formatTime(positionMs), color = MutedWhite, fontSize = 10.sp)
+            Text(formatTime(player?.durationMs ?: 0L), color = MutedWhite, fontSize = 10.sp)
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ControlButton("Previous track", "‹‹", onPrevious, 48)
+            Spacer(Modifier.width(22.dp))
+            Box(
+                Modifier.size(58.dp)
+                    .clip(CircleShape)
+                    .background(Lime)
+                    .clickable(onClick = onTogglePlayback)
+                    .semantics { contentDescription = if (player?.isPlaying == true) "Pause" else "Play" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (player?.isPlaying == true) "Ⅱ" else "▶",
+                    color = Ink,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(22.dp))
+            ControlButton("Next track", "››", onNext, 48)
+        }
+    }
+}
+
+@Composable
+private fun ControlButton(
+    label: String,
+    text: String,
+    onClick: () -> Unit,
+    size: Int,
+) {
+    Box(
+        Modifier.size(size.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun BottomNavigation(
+    selected: AppSection,
+    onSelect: (AppSection) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .height(48.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NavigationItem("PLAYER", "◉", selected == AppSection.PLAYER) { onSelect(AppSection.PLAYER) }
+        NavigationItem("SEARCH", "⌕", selected == AppSection.SEARCH) { onSelect(AppSection.SEARCH) }
+        NavigationItem("LIBRARY", "▤", selected == AppSection.LIBRARY) { onSelect(AppSection.LIBRARY) }
+    }
+}
+
+@Composable
+private fun NavigationItem(
+    label: String,
+    icon: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .semantics { contentDescription = label },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(icon, color = if (selected) Lime else MutedWhite, fontSize = 17.sp, lineHeight = 18.sp)
+        Text(
+            label,
+            color = if (selected) Lime else MutedWhite,
+            fontSize = 8.sp,
+            letterSpacing = 1.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun SearchPanel(
+    state: PlayerUiState,
+    modifier: Modifier,
+    onSearch: (String) -> Unit,
+    onPlayTrack: (SpotifyTrack) -> Unit,
+    onAddTrack: (SpotifyTrack) -> Unit,
+    onSpotifyLogin: () -> Unit,
+) {
+    Column(modifier.padding(top = 12.dp)) {
+        Text("Find a track", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = state.searchQuery,
+            onValueChange = onSearch,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Song, artist, or album") },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        if (!state.webAuthorized) {
+            EmptyPanel("Sign in to search Spotify.", onSpotifyLogin, "SIGN IN")
+        } else if (state.searchLoading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Lime, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+            }
+        } else if (state.searchQuery.isBlank()) {
+            Text("Search Spotify and send a track to the player.", color = MutedWhite)
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(state.searchResults) { _, track ->
+                    TrackRow(
+                        track = track,
+                        onPlay = { onPlayTrack(track) },
+                        onAdd = { onAddTrack(track) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPanel(
+    state: PlayerUiState,
+    modifier: Modifier,
+    onOpenPlaylist: (SpotifyPlaylist) -> Unit,
+    onClosePlaylist: () -> Unit,
+    onPlayTrack: (SpotifyTrack) -> Unit,
+    onSpotifyLogin: () -> Unit,
+) {
+    Column(modifier.padding(top = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.selectedPlaylist != null) {
+                TextButton(onClick = onClosePlaylist) {
+                    Text("‹  LIBRARY", color = Lime, fontSize = 11.sp)
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                state.selectedPlaylist?.name ?: "Your library",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        when {
+            !state.webAuthorized -> EmptyPanel("Sign in to browse your playlists.", onSpotifyLogin, "SIGN IN")
+            state.selectedPlaylist != null -> {
+                val tracks = state.playlistTracks
+                if (tracks == null || tracks.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (tracks == null) "Loading playlist…" else "This playlist is empty.",
+                            color = MutedWhite,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(tracks) { _, track ->
+                            TrackRow(track = track, onPlay = { onPlayTrack(track) })
+                        }
+                    }
+                }
+            }
+            state.playlists.isEmpty() -> Box(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("No playlists found.", color = MutedWhite)
+            }
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                itemsIndexed(state.playlists) { _, playlist ->
+                    PlaylistRow(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(
+    track: SpotifyTrack,
+    onPlay: () -> Unit,
+    onAdd: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(onClick = onPlay)
+            .padding(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteArtwork(track.imageUrl, track.name, Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text(
+                listOf(track.artist, track.album).filter(String::isNotBlank).joinToString(" · "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MutedWhite,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (onAdd != null) {
+            TextButton(
+                onClick = onAdd,
+                modifier = Modifier.size(48.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) {
+                Text("+", color = Lime, fontSize = 24.sp, fontWeight = FontWeight.Light)
+            }
+        } else {
+            Text("▶", color = Lime, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlaylistRow(playlist: SpotifyPlaylist, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(onClick = onClick)
+            .padding(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteArtwork(
+            playlist.imageUrl,
+            playlist.name,
+            Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)),
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text("${playlist.itemCount} tracks", color = MutedWhite, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("›", color = Lime, fontSize = 25.sp)
+    }
+}
+
+@Composable
+private fun EmptyPanel(message: String, onAction: () -> Unit, action: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(message, color = MutedWhite, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onAction,
+            colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
+        ) {
+            Text(action, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    track: SpotifyTrack,
+    playlists: List<SpotifyPlaylist>,
+    onDismiss: () -> Unit,
+    onChoose: (SpotifyPlaylist) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to playlist") },
+        text = {
+            if (playlists.isEmpty()) {
+                Text("No playlists are available. Check your Spotify sign-in and playlist access.")
+            } else {
+                Column {
+                    Text(
+                        track.name,
+                        color = MutedWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(Modifier.height(240.dp)) {
+                        itemsIndexed(playlists) { _, playlist ->
+                            Text(
+                                playlist.name,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { onChoose(playlist) }
+                                    .padding(vertical = 12.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CANCEL") } },
+    )
+}
+
+@Composable
+private fun RemoteArtwork(url: String?, description: String, modifier: Modifier = Modifier) {
+    val bitmap by rememberArtwork(url)
+    if (bitmap == null) {
+        Box(
+            modifier.background(Color(0xFF393D34)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("♫", color = Lime, fontSize = 18.sp, modifier = Modifier.semantics {
+                contentDescription = description
+            })
+        }
+    } else {
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = description,
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+
+@Composable
+private fun rememberArtwork(url: String?): androidx.compose.runtime.State<ImageBitmap?> {
+    val context = LocalContext.current
+    return androidx.compose.runtime.produceState<ImageBitmap?>(initialValue = null, url) {
+        value = if (url.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    URL(url).openStream().use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+}
+
+private fun formatTime(timeMs: Long): String {
+    val totalSeconds = (timeMs.coerceAtLeast(0L) / 1000).toInt()
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
