@@ -2,7 +2,7 @@
 
 A personal Android cover-screen companion for the Galaxy Z Flip series. Spotify handles audio playback; this app supplies a compact player UI, album-art backdrop, local playback progress, Spotify search and playlist actions, and LRCLIB lyric lookup.
 
-> **Personal prototype:** Spotify's current developer policies may restrict displaying lyrics alongside Spotify playback. This repository implements the requested LRCLIB experiment for private testing, but private use and avoiding Google Play do not guarantee that it complies with Spotify's terms. Review Spotify's [Developer Policy](https://developer.spotify.com/policy) and [Developer Terms](https://developer.spotify.com/terms); Spotify may disable API access.
+> **Personal prototype:** Spotify's published [Developer Policy](https://developer.spotify.com/policy) prohibits integrating Spotify playback with lyrics and synchronizing recordings with lyrics. This repository implements the requested LRCLIB experiment, but private use and avoiding Google Play do not create an exception; Spotify may disable API access.
 
 ## What is implemented
 
