@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,7 +40,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -218,7 +215,7 @@ private fun Header(
     onSpotifyLogin: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(40.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -421,7 +418,10 @@ private fun LyricsPanel(
                     fontWeight = if (index == activeIndex) FontWeight.Bold else FontWeight.Medium,
                     color = if (index == activeIndex) Lime else Color.White.copy(alpha = 0.62f),
                     modifier = Modifier.fillMaxWidth()
-                        .graphicsLayer { alpha = if (index == activeIndex) 1f else 0.82f },
+                        .graphicsLayer { alpha = if (index == activeIndex) 1f else 0.82f }
+                        .semantics {
+                            stateDescription = if (index == activeIndex) "Current lyric" else "Lyric"
+                        },
                 )
             }
         }
@@ -524,7 +524,7 @@ private fun PlayerControls(
             },
             valueRange = 0f..(player?.durationMs ?: 0L).toFloat().coerceAtLeast(1f),
             enabled = player != null,
-            modifier = Modifier.fillMaxWidth().height(28.dp),
+            modifier = Modifier.fillMaxWidth(),
             colors = SliderDefaults.colors(
                 thumbColor = Lime,
                 activeTrackColor = Lime,
@@ -646,6 +646,7 @@ private fun SearchPanel(
             value = state.searchQuery,
             onValueChange = onSearch,
             modifier = Modifier.fillMaxWidth(),
+            label = { Text("Search Spotify") },
             placeholder = { Text("Song, artist, or album") },
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
@@ -773,7 +774,9 @@ private fun TrackRow(
         if (onAdd != null) {
             TextButton(
                 onClick = onAdd,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = "Add ${track.name} to a playlist"
+                },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             ) {
                 Text("+", color = Lime, fontSize = 24.sp, fontWeight = FontWeight.Light)
