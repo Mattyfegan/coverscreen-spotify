@@ -50,6 +50,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val state: StateFlow<PlayerUiState> = mutableState.asStateFlow()
     private var searchJob: Job? = null
     private var lyricsJob: Job? = null
+    private var priorityTrackUriInPlayback: String? = null
+    private var priorityTriggerTrackUri: String? = null
 
     fun connectRemote() = remote.connect()
 
@@ -191,6 +193,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openPlaylist(playlist: SpotifyPlaylist) {
         mutableState.update {
             it.copy(
+                section = AppSection.LIBRARY,
                 selectedPlaylist = playlist,
                 playlistTracks = null,
                 selectedAlbum = null,
@@ -213,6 +216,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openAlbum(album: SpotifyAlbum) {
         mutableState.update {
             it.copy(
+                section = AppSection.LIBRARY,
                 selectedAlbum = album,
                 albumTracks = null,
                 selectedPlaylist = null,
@@ -277,8 +281,86 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTrack(track: SpotifyTrack) {
+        val current = state.value
+        val contextUri = when {
+            current.selectedAlbum != null && current.albumTracks?.any { it.uri == track.uri } == true ->
+                "spotify:album:${current.selectedAlbum.id}"
+            current.selectedPlaylist != null && current.playlistTracks?.any { it.uri == track.uri } == true ->
+                "spotify:playlist:${current.selectedPlaylist.id}"
+            else -> null
+        }
+        if (contextUri != null) {
+            viewModelScope.launch {
+                runCatching { api.playContextTrack(contextUri, track.uri) }
+                    .onFailure { showMessage(it.message ?: "Could not play this track in its context.") }
+            }
+        } else {
+            remote.play(track.uri)
+        }
+        setSection(AppSection.PLAYER)
+    }
+
+    fun shufflePlayPlaylist(playlist: SpotifyPlaylist) {
+        remote.shufflePlay("spotify:playlist:${playlist.id}")
+        mutableState.update { it.copy(section = AppSection.PLAYER, shuffleEnabled = true) }
+    }
+
+    fun addToQueue(track: SpotifyTrack) {
+        mutableState.update {
+            it.copy(priorityQueue = listOf(track) + it.priorityQueue, message = "Added to Play next.")
+        }
+    }
+
+    fun movePriorityQueueItem(fromIndex: Int, toIndex: Int) {
+        mutableState.update { current ->
+            val items = current.priorityQueue.toMutableList()
+            if (fromIndex !in items.indices || toIndex !in items.indices) return@update current
+            val item = items.removeAt(fromIndex)
+            items.add(toIndex, item)
+            current.copy(priorityQueue = items)
+        }
+    }
+
+    fun removePriorityQueueItem(index: Int) {
+        mutableState.update { current ->
+            if (index !in current.priorityQueue.indices) return@update current
+            current.copy(priorityQueue = current.priorityQueue.toMutableList().also { it.removeAt(index) })
+        }
+    }
+
+    fun playPriorityQueueItem(index: Int) {
+        val track = state.value.priorityQueue.getOrNull(index) ?: return
+        removePriorityQueueItem(index)
         remote.play(track.uri)
         setSection(AppSection.PLAYER)
+    }
+
+    fun loadQueue() {
+        if (!state.value.webAuthorized) {
+            showMessage("Sign in to Spotify to view the queue.")
+            return
+        }
+        mutableState.update { it.copy(queueLoading = true) }
+        viewModelScope.launch {
+            runCatching { api.playerQueue() }
+                .onSuccess { tracks ->
+                    mutableState.update { it.copy(queueTracks = tracks, queueLoading = false) }
+                }
+                .onFailure {
+                    mutableState.update { it.copy(queueLoading = false) }
+                    showMessage(it.message ?: "Could not load the Spotify queue.")
+                }
+        }
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        mutableState.update { it.copy(shuffleEnabled = enabled) }
+        remote.setShuffle(enabled)
+    }
+
+    fun setRepeatMode(mode: String) {
+        mutableState.update { it.copy(repeatMode = mode) }
+        remote.setRepeatMode(mode)
     }
 
     fun togglePlayback() = remote.togglePlayback(state.value.player?.isPlaying == true)
@@ -305,14 +387,41 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun onPlayerState(player: PlayerSnapshot) {
         val changedTrack = state.value.player?.trackUri != player.trackUri
+        if (priorityTrackUriInPlayback == player.trackUri) {
+            mutableState.update { current ->
+                val queuedIndex = current.priorityQueue.indexOfFirst { it.uri == player.trackUri }
+                if (queuedIndex >= 0) {
+                    current.copy(
+                        priorityQueue = current.priorityQueue.toMutableList().also { it.removeAt(queuedIndex) },
+                    )
+                } else current
+            }
+            priorityTrackUriInPlayback = null
+            priorityTriggerTrackUri = null
+        }
         mutableState.update {
             it.copy(
                 connected = true,
                 player = player,
+                shuffleEnabled = player.shuffleEnabled,
+                repeatMode = player.repeatMode,
                 lyrics = if (changedTrack) null else it.lyrics,
                 lyricsLoading = if (changedTrack) true else it.lyricsLoading,
                 showLyrics = if (changedTrack) false else it.showLyrics,
             )
+        }
+        val nextPriority = state.value.priorityQueue.firstOrNull()
+        if (
+            player.isPlaying &&
+            player.durationMs > 0 &&
+            player.positionMs >= player.durationMs - PRIORITY_QUEUE_TRIGGER_WINDOW_MS &&
+            priorityTrackUriInPlayback == null &&
+            priorityTriggerTrackUri != player.trackUri &&
+            nextPriority != null
+        ) {
+            priorityTriggerTrackUri = player.trackUri
+            priorityTrackUriInPlayback = nextPriority.uri
+            remote.play(nextPriority.uri)
         }
         if (changedTrack) loadLyrics(player)
     }
@@ -343,5 +452,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         remote.disconnect()
         super.onCleared()
+    }
+
+    private companion object {
+        const val PRIORITY_QUEUE_TRIGGER_WINDOW_MS = 900L
     }
 }

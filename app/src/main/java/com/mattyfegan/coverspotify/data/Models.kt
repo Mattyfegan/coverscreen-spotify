@@ -11,6 +11,8 @@ data class PlayerSnapshot(
     val positionMs: Long,
     val isPlaying: Boolean,
     val art: Bitmap? = null,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: String = "off",
 )
 
 data class LyricsLine(val timeMs: Long, val text: String)
@@ -90,5 +92,10 @@ data class PlayerUiState(
     val selectedArtist: SpotifyArtist? = null,
     val artistAlbums: List<SpotifyAlbum>? = null,
     val selectedPlaylist: SpotifyPlaylist? = null,
+    val queueTracks: List<SpotifyTrack> = emptyList(),
+    val priorityQueue: List<SpotifyTrack> = emptyList(),
+    val queueLoading: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: String = "off",
     val message: String? = null,
 )

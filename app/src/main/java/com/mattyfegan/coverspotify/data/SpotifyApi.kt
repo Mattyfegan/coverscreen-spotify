@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.json.JSONArray
 
 class SpotifyApi(private val auth: SpotifyAuth) {
     private val httpClient = OkHttpClient()
@@ -67,6 +68,24 @@ class SpotifyApi(private val auth: SpotifyAuth) {
         return response.objects("items").mapNotNull { item ->
             item.takeUnless { it.isNull("name") }?.toSpotifyTrack()
         }
+    }
+
+    suspend fun playerQueue(): List<SpotifyTrack> {
+        val response = request("GET", "$API_BASE/me/player/queue")
+        val current = response.optJSONObject("currently_playing")
+            ?.takeUnless { it.isNull("name") }
+            ?.toSpotifyTrack()
+        return listOfNotNull(current) + response.objects("queue")
+            .filterNot { it.isNull("name") }
+            .mapNotNull { it.toSpotifyTrack() }
+    }
+
+    suspend fun playContextTrack(contextUri: String, trackUri: String) {
+        val body = JSONObject()
+            .put("context_uri", contextUri)
+            .put("offset", JSONObject().put("uri", trackUri))
+            .toString()
+        request("PUT", "$API_BASE/me/player/play", body)
     }
 
     suspend fun artistAlbums(artistId: String): List<SpotifyAlbum> {
@@ -152,7 +171,7 @@ class SpotifyApi(private val auth: SpotifyAuth) {
     }
 
     suspend fun addTrackToPlaylist(playlistId: String, trackUri: String) {
-        val body = JSONObject().put("uris", listOf(trackUri)).toString()
+        val body = JSONObject().put("uris", JSONArray().put(trackUri)).toString()
         request(
             method = "POST",
             url = "$API_BASE/playlists/${Uri.encode(playlistId)}/items",

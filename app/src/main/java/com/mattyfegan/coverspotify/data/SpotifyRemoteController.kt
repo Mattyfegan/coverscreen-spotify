@@ -1,12 +1,14 @@
 package com.mattyfegan.coverspotify.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.spotify.android.appremote.api.ConnectionParams
 import com.spotify.android.appremote.api.Connector
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import com.spotify.protocol.client.Subscription
 import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.PlayerState
+import com.spotify.protocol.types.Repeat
 
 class SpotifyRemoteController(
     context: Context,
@@ -21,12 +23,16 @@ class SpotifyRemoteController(
         data object Next : PendingCommand
         data object Previous : PendingCommand
         data class Seek(val positionMs: Long) : PendingCommand
+        data class Shuffle(val enabled: Boolean) : PendingCommand
+        data class RepeatMode(val mode: String) : PendingCommand
+        data class ShufflePlay(val uri: String) : PendingCommand
     }
 
     private val appContext = context.applicationContext
     private var remote: SpotifyAppRemote? = null
     private var playerSubscription: Subscription<PlayerState>? = null
     private var currentTrackUri: String? = null
+    private var currentTrackArt: Bitmap? = null
     private var pendingCommand: PendingCommand? = null
     private var isConnecting = false
 
@@ -75,6 +81,7 @@ class SpotifyRemoteController(
         remote = null
         isConnecting = false
         currentTrackUri = null
+        currentTrackArt = null
         onConnectionChanged(false, null)
     }
 
@@ -97,6 +104,19 @@ class SpotifyRemoteController(
     fun play(uri: String) {
         if (uri.isBlank()) return
         dispatch(PendingCommand.Play(uri))
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        dispatch(PendingCommand.Shuffle(enabled))
+    }
+
+    fun setRepeatMode(mode: String) {
+        dispatch(PendingCommand.RepeatMode(mode))
+    }
+
+    fun shufflePlay(uri: String) {
+        if (uri.isBlank()) return
+        dispatch(PendingCommand.ShufflePlay(uri))
     }
 
     private fun dispatch(command: PendingCommand) {
@@ -126,6 +146,20 @@ class SpotifyRemoteController(
             PendingCommand.Next -> player.skipNext().setErrorCallback(onError)
             PendingCommand.Previous -> player.skipPrevious().setErrorCallback(onError)
             is PendingCommand.Seek -> player.seekTo(command.positionMs).setErrorCallback(onError)
+            is PendingCommand.Shuffle -> player.setShuffle(command.enabled).setErrorCallback(onError)
+            is PendingCommand.RepeatMode -> {
+                val repeatMode = when (command.mode) {
+                    "context" -> Repeat.ALL
+                    "track" -> Repeat.ONE
+                    else -> Repeat.OFF
+                }
+                player.setRepeat(repeatMode).setErrorCallback(onError)
+            }
+            is PendingCommand.ShufflePlay -> {
+                player.setShuffle(true)
+                    .setResultCallback { player.play(command.uri).setErrorCallback(onError) }
+                    .setErrorCallback(onError)
+            }
         }
     }
 
@@ -144,6 +178,11 @@ class SpotifyRemoteController(
     private fun publish(playerState: PlayerState, appRemote: SpotifyAppRemote) {
         val track = playerState.track ?: return
         val uri = track.uri.orEmpty()
+        val changedTrack = uri.isNotBlank() && uri != currentTrackUri
+        if (changedTrack) {
+            currentTrackUri = uri
+            currentTrackArt = null
+        }
         val snapshot = PlayerSnapshot(
             trackUri = uri,
             title = track.name.orEmpty(),
@@ -153,15 +192,24 @@ class SpotifyRemoteController(
             durationMs = track.duration,
             positionMs = playerState.playbackPosition,
             isPlaying = !playerState.isPaused,
+            art = currentTrackArt,
+            shuffleEnabled = playerState.playbackOptions?.isShuffling ?: false,
+            repeatMode = when (playerState.playbackOptions?.repeatMode) {
+                Repeat.ALL -> "context"
+                Repeat.ONE -> "track"
+                else -> "off"
+            },
         )
         onPlayerState(snapshot)
 
-        if (uri.isNotBlank() && uri != currentTrackUri) {
-            currentTrackUri = uri
+        if (changedTrack) {
             appRemote.imagesApi
                 .getImage(track.imageUri, Image.Dimension.LARGE)
                 .setResultCallback { bitmap ->
-                    if (currentTrackUri == uri) onPlayerState(snapshot.copy(art = bitmap))
+                    if (currentTrackUri == uri) {
+                        currentTrackArt = bitmap
+                        onPlayerState(snapshot.copy(art = bitmap))
+                    }
                 }
                 .setErrorCallback { /* Keep the player usable without artwork. */ }
         }
