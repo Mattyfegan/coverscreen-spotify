@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -45,6 +47,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -66,10 +69,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mattyfegan.coverspotify.data.AppSection
+import com.mattyfegan.coverspotify.data.LibraryFilter
 import com.mattyfegan.coverspotify.data.LrcParser
 import com.mattyfegan.coverspotify.data.PlayerSnapshot
 import com.mattyfegan.coverspotify.data.PlayerUiState
 import com.mattyfegan.coverspotify.data.SpotifyPlaylist
+import com.mattyfegan.coverspotify.data.SpotifyAlbum
 import com.mattyfegan.coverspotify.data.SpotifyTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -136,7 +141,9 @@ fun CoverPlayerApp(
                     onPlayTrack = viewModel::playTrack,
                     onAddTrack = { pendingTrack = it },
                     onOpenPlaylist = viewModel::openPlaylist,
+                    onOpenAlbum = viewModel::openAlbum,
                     onClosePlaylist = viewModel::closePlaylist,
+                    onLibraryFilter = viewModel::setLibraryFilter,
                     onSpotifyLogin = onSpotifyLogin,
                 )
                 if (state.section == AppSection.PLAYER) {
@@ -264,7 +271,9 @@ private fun MainContent(
     onPlayTrack: (SpotifyTrack) -> Unit,
     onAddTrack: (SpotifyTrack) -> Unit,
     onOpenPlaylist: (SpotifyPlaylist) -> Unit,
+    onOpenAlbum: (SpotifyAlbum) -> Unit,
     onClosePlaylist: () -> Unit,
+    onLibraryFilter: (LibraryFilter) -> Unit,
     onSpotifyLogin: () -> Unit,
 ) {
     Box(modifier = modifier) {
@@ -295,7 +304,9 @@ private fun MainContent(
                 state = state,
                 modifier = Modifier.fillMaxSize(),
                 onOpenPlaylist = onOpenPlaylist,
+                onOpenAlbum = onOpenAlbum,
                 onClosePlaylist = onClosePlaylist,
+                onLibraryFilter = onLibraryFilter,
                 onPlayTrack = onPlayTrack,
                 onSpotifyLogin = onSpotifyLogin,
             )
@@ -687,7 +698,9 @@ private fun LibraryPanel(
     state: PlayerUiState,
     modifier: Modifier,
     onOpenPlaylist: (SpotifyPlaylist) -> Unit,
+    onOpenAlbum: (SpotifyAlbum) -> Unit,
     onClosePlaylist: () -> Unit,
+    onLibraryFilter: (LibraryFilter) -> Unit,
     onPlayTrack: (SpotifyTrack) -> Unit,
     onSpotifyLogin: () -> Unit,
 ) {
@@ -696,19 +709,38 @@ private fun LibraryPanel(
             Modifier.fillMaxWidth().height(40.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.selectedPlaylist != null) {
+            if (state.selectedPlaylist != null || state.selectedAlbum != null) {
                 TextButton(onClick = onClosePlaylist) {
                     Text("‹  LIBRARY", color = Lime, fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(6.dp))
             }
             Text(
-                state.selectedPlaylist?.name ?: "Your library",
+                state.selectedPlaylist?.name ?: state.selectedAlbum?.name ?: "Your library",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (state.selectedPlaylist == null && state.selectedAlbum == null && state.webAuthorized) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    LibraryFilter.PLAYLISTS to "Playlists",
+                    LibraryFilter.ALBUMS to "Albums",
+                    LibraryFilter.LIKED_SONGS to "Liked songs",
+                ).forEach { (filter, label) ->
+                    FilterChip(
+                        selected = state.libraryFilter == filter,
+                        onClick = { onLibraryFilter(filter) },
+                        label = { Text(label) },
+                    )
+                }
+            }
         }
         when {
             !state.webAuthorized -> EmptyPanel("Sign in to browse your playlists.", onSpotifyLogin, "SIGN IN")
@@ -732,21 +764,72 @@ private fun LibraryPanel(
                     }
                 }
             }
-            state.playlists.isEmpty() -> Box(
+            state.selectedAlbum != null -> {
+                val tracks = state.albumTracks
+                if (tracks == null || tracks.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(if (tracks == null) "Loading album…" else "This album has no tracks.", color = MutedWhite)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(tracks) { _, track -> TrackRow(track = track, onPlay = { onPlayTrack(track) }) }
+                    }
+                }
+            }
+            state.libraryLoading -> Box(
                 Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("No playlists found.", color = MutedWhite)
+                CircularProgressIndicator(color = Lime, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
             }
+            state.libraryFilter == LibraryFilter.PLAYLISTS -> {
+                if (state.playlists.isEmpty()) {
+                    LibraryEmpty("No playlists found.", Modifier.weight(1f))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        itemsIndexed(state.playlists) { _, playlist ->
+                            PlaylistRow(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                        }
+                    }
+                }
+            }
+            state.libraryFilter == LibraryFilter.ALBUMS -> {
+                if (state.albums.isEmpty()) {
+                    LibraryEmpty("No saved albums found.", Modifier.weight(1f))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        itemsIndexed(state.albums) { _, album ->
+                            AlbumRow(album = album, onClick = { onOpenAlbum(album) })
+                        }
+                    }
+                }
+            }
+            state.savedTracks.isEmpty() -> LibraryEmpty("No liked songs found.", Modifier.weight(1f))
             else -> LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(state.playlists) { _, playlist ->
-                    PlaylistRow(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                itemsIndexed(state.savedTracks) { _, track ->
+                    TrackRow(track = track, onPlay = { onPlayTrack(track) })
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryEmpty(message: String, modifier: Modifier) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(message, color = MutedWhite)
     }
 }
 
@@ -811,6 +894,32 @@ private fun PlaylistRow(playlist: SpotifyPlaylist, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             Text("${playlist.itemCount} tracks", color = MutedWhite, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("›", color = Lime, fontSize = 25.sp)
+    }
+}
+
+@Composable
+private fun AlbumRow(album: SpotifyAlbum, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(onClick = onClick)
+            .padding(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteArtwork(album.imageUrl, album.name, Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(album.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text(
+                listOf(album.artist, "${album.trackCount} tracks").filter(String::isNotBlank).joinToString(" · "),
+                color = MutedWhite,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Text("›", color = Lime, fontSize = 25.sp)
     }

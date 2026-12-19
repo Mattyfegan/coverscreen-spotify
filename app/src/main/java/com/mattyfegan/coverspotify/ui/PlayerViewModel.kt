@@ -6,11 +6,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mattyfegan.coverspotify.BuildConfig
 import com.mattyfegan.coverspotify.data.AppSection
+import com.mattyfegan.coverspotify.data.LibraryFilter
 import com.mattyfegan.coverspotify.data.LyricsDocument
 import com.mattyfegan.coverspotify.data.LyricsRepository
 import com.mattyfegan.coverspotify.data.PlayerSnapshot
 import com.mattyfegan.coverspotify.data.PlayerUiState
 import com.mattyfegan.coverspotify.data.SpotifyApi
+import com.mattyfegan.coverspotify.data.SpotifyAlbum
 import com.mattyfegan.coverspotify.data.SpotifyAuth
 import com.mattyfegan.coverspotify.data.SpotifyPlaylist
 import com.mattyfegan.coverspotify.data.SpotifyRemoteController
@@ -61,7 +63,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             runCatching { auth.handleRedirect(uri) }
                 .onSuccess {
                     mutableState.update { it.copy(webAuthorized = true, message = "Spotify connected.") }
-                    loadPlaylists()
+                    loadLibrary()
                     state.value.player?.let(::loadLyrics)
                 }
                 .onFailure { showMessage(it.message ?: "Spotify sign-in failed.") }
@@ -74,7 +76,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 webAuthorized = false,
                 playlists = emptyList(),
+                albums = emptyList(),
+                savedTracks = emptyList(),
+                libraryLoading = false,
                 playlistTracks = null,
+                selectedAlbum = null,
+                albumTracks = null,
                 selectedPlaylist = null,
                 searchResults = emptyList(),
                 message = "Spotify account disconnected.",
@@ -84,7 +91,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSection(section: AppSection) {
         mutableState.update { it.copy(section = section, showLyrics = false) }
-        if (section == AppSection.LIBRARY && state.value.webAuthorized) loadPlaylists()
+        if (section == AppSection.LIBRARY && state.value.webAuthorized) loadLibrary()
     }
 
     fun setShowLyrics(show: Boolean) {
@@ -112,19 +119,71 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadPlaylists() {
+    fun setLibraryFilter(filter: LibraryFilter) {
+        mutableState.update {
+            it.copy(
+                libraryFilter = filter,
+                selectedPlaylist = null,
+                playlistTracks = null,
+                selectedAlbum = null,
+                albumTracks = null,
+            )
+        }
+        loadLibrary(filter)
+    }
+
+    fun loadLibrary(filter: LibraryFilter = state.value.libraryFilter) {
         if (!state.value.webAuthorized) return
+        mutableState.update { it.copy(libraryLoading = true) }
         viewModelScope.launch {
-            runCatching { api.playlists() }
-                .onSuccess { playlists ->
-                    mutableState.update { it.copy(playlists = playlists, playlistTracks = null) }
-                }
-                .onFailure { showMessage(it.message ?: "Could not load playlists.") }
+            when (filter) {
+                LibraryFilter.PLAYLISTS -> runCatching { api.playlists() }
+                    .onSuccess { playlists ->
+                        mutableState.update { current ->
+                            if (current.libraryFilter == filter) {
+                                current.copy(playlists = playlists, libraryLoading = false)
+                            } else current
+                        }
+                    }
+                    .onFailure { handleLibraryLoadFailure(filter, it) }
+                LibraryFilter.ALBUMS -> runCatching { api.albums() }
+                    .onSuccess { albums ->
+                        mutableState.update { current ->
+                            if (current.libraryFilter == filter) {
+                                current.copy(albums = albums, libraryLoading = false)
+                            } else current
+                        }
+                    }
+                    .onFailure { handleLibraryLoadFailure(filter, it) }
+                LibraryFilter.LIKED_SONGS -> runCatching { api.savedTracks() }
+                    .onSuccess { tracks ->
+                        mutableState.update { current ->
+                            if (current.libraryFilter == filter) {
+                                current.copy(savedTracks = tracks, libraryLoading = false)
+                            } else current
+                        }
+                    }
+                    .onFailure { handleLibraryLoadFailure(filter, it) }
+            }
         }
     }
 
+    private fun handleLibraryLoadFailure(filter: LibraryFilter, error: Throwable) {
+        mutableState.update { current ->
+            if (current.libraryFilter == filter) current.copy(libraryLoading = false) else current
+        }
+        showMessage(error.message ?: "Could not load your library.")
+    }
+
     fun openPlaylist(playlist: SpotifyPlaylist) {
-        mutableState.update { it.copy(selectedPlaylist = playlist, playlistTracks = emptyList()) }
+        mutableState.update {
+            it.copy(
+                selectedPlaylist = playlist,
+                playlistTracks = null,
+                selectedAlbum = null,
+                albumTracks = null,
+            )
+        }
         viewModelScope.launch {
             runCatching { api.playlistTracks(playlist.id) }
                 .onSuccess { tracks ->
@@ -136,8 +195,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openAlbum(album: SpotifyAlbum) {
+        mutableState.update {
+            it.copy(
+                selectedAlbum = album,
+                albumTracks = null,
+                selectedPlaylist = null,
+                playlistTracks = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { api.albumTracks(album.id) }
+                .onSuccess { tracks ->
+                    mutableState.update {
+                        if (it.selectedAlbum?.id == album.id) it.copy(albumTracks = tracks) else it
+                    }
+                }
+                .onFailure { showMessage(it.message ?: "Could not open this album.") }
+        }
+    }
+
     fun closePlaylist() {
-        mutableState.update { it.copy(selectedPlaylist = null, playlistTracks = null) }
+        mutableState.update {
+            it.copy(
+                selectedPlaylist = null,
+                playlistTracks = null,
+                selectedAlbum = null,
+                albumTracks = null,
+            )
+        }
     }
 
     fun addTrackToPlaylist(track: SpotifyTrack, playlist: SpotifyPlaylist) {

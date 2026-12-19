@@ -19,14 +19,17 @@ class SpotifyRemoteController(
     private var remote: SpotifyAppRemote? = null
     private var playerSubscription: Subscription<PlayerState>? = null
     private var currentTrackUri: String? = null
+    private var pendingTrackUri: String? = null
+    private var isConnecting = false
 
     fun connect() {
         if (clientId.isBlank()) {
             onConnectionChanged(false, "Add your Spotify client ID to local.properties.")
             return
         }
-        if (remote?.isConnected == true) return
+        if (remote?.isConnected == true || isConnecting) return
 
+        isConnecting = true
         SpotifyAppRemote.disconnect(remote)
         val params = ConnectionParams.Builder(clientId)
             .setRedirectUri(redirectUri)
@@ -37,12 +40,18 @@ class SpotifyRemoteController(
             params,
             object : Connector.ConnectionListener {
                 override fun onConnected(spotifyAppRemote: SpotifyAppRemote) {
+                    isConnecting = false
                     remote = spotifyAppRemote
                     onConnectionChanged(true, null)
                     subscribeToPlayer()
+                    pendingTrackUri?.let { uri ->
+                        pendingTrackUri = null
+                        playConnected(uri)
+                    }
                 }
 
                 override fun onFailure(error: Throwable) {
+                    isConnecting = false
                     remote = null
                     onConnectionChanged(false, error.message ?: "Could not connect to Spotify.")
                 }
@@ -55,6 +64,7 @@ class SpotifyRemoteController(
         playerSubscription = null
         SpotifyAppRemote.disconnect(remote)
         remote = null
+        isConnecting = false
         currentTrackUri = null
         onConnectionChanged(false, null)
     }
@@ -81,8 +91,20 @@ class SpotifyRemoteController(
     }
 
     fun play(uri: String) {
+        if (uri.isBlank()) return
+        if (connectedRemote() == null) {
+            pendingTrackUri = uri
+            connect()
+            return
+        }
+        playConnected(uri)
+    }
+
+    private fun playConnected(uri: String) {
         connectedRemote()?.playerApi?.play(uri)
-            ?.setErrorCallback { onConnectionChanged(false, it.message) }
+            ?.setErrorCallback {
+                onConnectionChanged(false, it.message ?: "Could not start this track in Spotify.")
+            }
     }
 
     private fun connectedRemote(): SpotifyAppRemote? =
