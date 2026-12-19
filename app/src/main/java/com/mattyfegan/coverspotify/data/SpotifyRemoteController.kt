@@ -15,11 +15,19 @@ class SpotifyRemoteController(
     private val onPlayerState: (PlayerSnapshot) -> Unit,
     private val onConnectionChanged: (Boolean, String?) -> Unit,
 ) {
+    private sealed interface PendingCommand {
+        data class Play(val uri: String) : PendingCommand
+        data class Toggle(val isPlaying: Boolean) : PendingCommand
+        data object Next : PendingCommand
+        data object Previous : PendingCommand
+        data class Seek(val positionMs: Long) : PendingCommand
+    }
+
     private val appContext = context.applicationContext
     private var remote: SpotifyAppRemote? = null
     private var playerSubscription: Subscription<PlayerState>? = null
     private var currentTrackUri: String? = null
-    private var pendingTrackUri: String? = null
+    private var pendingCommand: PendingCommand? = null
     private var isConnecting = false
 
     fun connect() {
@@ -44,15 +52,16 @@ class SpotifyRemoteController(
                     remote = spotifyAppRemote
                     onConnectionChanged(true, null)
                     subscribeToPlayer()
-                    pendingTrackUri?.let { uri ->
-                        pendingTrackUri = null
-                        playConnected(uri)
+                    pendingCommand?.let { command ->
+                        pendingCommand = null
+                        runCommand(spotifyAppRemote, command)
                     }
                 }
 
                 override fun onFailure(error: Throwable) {
                     isConnecting = false
                     remote = null
+                    pendingCommand = null
                     onConnectionChanged(false, error.message ?: "Could not connect to Spotify.")
                 }
             },
@@ -70,41 +79,54 @@ class SpotifyRemoteController(
     }
 
     fun togglePlayback(isPlaying: Boolean) {
-        val player = connectedRemote()?.playerApi ?: return
-        val command = if (isPlaying) player.pause() else player.resume()
-        command.setErrorCallback { onConnectionChanged(false, it.message) }
+        dispatch(PendingCommand.Toggle(isPlaying))
     }
 
     fun skipNext() {
-        connectedRemote()?.playerApi?.skipNext()
-            ?.setErrorCallback { onConnectionChanged(false, it.message) }
+        dispatch(PendingCommand.Next)
     }
 
     fun skipPrevious() {
-        connectedRemote()?.playerApi?.skipPrevious()
-            ?.setErrorCallback { onConnectionChanged(false, it.message) }
+        dispatch(PendingCommand.Previous)
     }
 
     fun seekTo(positionMs: Long) {
-        connectedRemote()?.playerApi?.seekTo(positionMs.coerceAtLeast(0))
-            ?.setErrorCallback { onConnectionChanged(false, it.message) }
+        dispatch(PendingCommand.Seek(positionMs.coerceAtLeast(0)))
     }
 
     fun play(uri: String) {
         if (uri.isBlank()) return
-        if (connectedRemote() == null) {
-            pendingTrackUri = uri
-            connect()
-            return
-        }
-        playConnected(uri)
+        dispatch(PendingCommand.Play(uri))
     }
 
-    private fun playConnected(uri: String) {
-        connectedRemote()?.playerApi?.play(uri)
-            ?.setErrorCallback {
-                onConnectionChanged(false, it.message ?: "Could not start this track in Spotify.")
+    private fun dispatch(command: PendingCommand) {
+        val appRemote = connectedRemote()
+        if (appRemote == null) {
+            pendingCommand = command
+            connect()
+        } else {
+            runCommand(appRemote, command)
+        }
+    }
+
+    private fun runCommand(appRemote: SpotifyAppRemote, command: PendingCommand) {
+        val player = appRemote.playerApi
+        val onError = { error: Throwable ->
+            onConnectionChanged(
+                false,
+                error.message ?: "Spotify could not perform that playback command.",
+            )
+        }
+        when (command) {
+            is PendingCommand.Play -> player.play(command.uri).setErrorCallback(onError)
+            is PendingCommand.Toggle -> {
+                if (command.isPlaying) player.pause().setErrorCallback(onError)
+                else player.resume().setErrorCallback(onError)
             }
+            PendingCommand.Next -> player.skipNext().setErrorCallback(onError)
+            PendingCommand.Previous -> player.skipPrevious().setErrorCallback(onError)
+            is PendingCommand.Seek -> player.seekTo(command.positionMs).setErrorCallback(onError)
+        }
     }
 
     private fun connectedRemote(): SpotifyAppRemote? =

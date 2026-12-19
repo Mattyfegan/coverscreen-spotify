@@ -8,7 +8,8 @@ A personal Android cover-screen companion for the Galaxy Z Flip series. Spotify 
 
 - Spotify App Remote connection for play/pause, previous/next, seeking, track state, and cover art.
 - Spotify OAuth Authorization Code with PKCE for Web API access.
-- Track search, playlist browsing, playlist item browsing, and adding search results to a playlist.
+- Multi-type search for tracks, artists, albums, and playlists, with artist/album/playlist detail browsing.
+- Playlist browsing, playlist item browsing, and adding search results to a playlist.
 - LRCLIB exact metadata lookup, search fallback, LRC timestamp parsing, and per-track local lyrics cache.
 - Full-bleed album-art background and a cover-screen-oriented player/lyrics/search/library interface.
 

@@ -9,13 +9,16 @@ import com.mattyfegan.coverspotify.data.AppSection
 import com.mattyfegan.coverspotify.data.LibraryFilter
 import com.mattyfegan.coverspotify.data.LyricsDocument
 import com.mattyfegan.coverspotify.data.LyricsRepository
+import com.mattyfegan.coverspotify.data.SearchFilter
 import com.mattyfegan.coverspotify.data.PlayerSnapshot
 import com.mattyfegan.coverspotify.data.PlayerUiState
 import com.mattyfegan.coverspotify.data.SpotifyApi
 import com.mattyfegan.coverspotify.data.SpotifyAlbum
+import com.mattyfegan.coverspotify.data.SpotifyArtist
 import com.mattyfegan.coverspotify.data.SpotifyAuth
 import com.mattyfegan.coverspotify.data.SpotifyPlaylist
 import com.mattyfegan.coverspotify.data.SpotifyRemoteController
+import com.mattyfegan.coverspotify.data.SpotifySearchResults
 import com.mattyfegan.coverspotify.data.SpotifyTrack
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -82,8 +85,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 playlistTracks = null,
                 selectedAlbum = null,
                 albumTracks = null,
+                selectedArtist = null,
+                artistAlbums = null,
                 selectedPlaylist = null,
-                searchResults = emptyList(),
+                searchResults = SpotifySearchResults(),
                 message = "Spotify account disconnected.",
             )
         }
@@ -94,6 +99,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (section == AppSection.LIBRARY && state.value.webAuthorized) loadLibrary()
     }
 
+    fun setSearchFilter(filter: SearchFilter) {
+        mutableState.update { it.copy(searchFilter = filter) }
+    }
+
     fun setShowLyrics(show: Boolean) {
         mutableState.update { it.copy(showLyrics = show) }
     }
@@ -102,13 +111,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(searchQuery = query) }
         searchJob?.cancel()
         if (query.isBlank() || !state.value.webAuthorized) {
-            mutableState.update { it.copy(searchResults = emptyList(), searchLoading = false) }
+            mutableState.update {
+                it.copy(searchResults = SpotifySearchResults(), searchLoading = false)
+            }
             return
         }
         searchJob = viewModelScope.launch {
             delay(300)
             mutableState.update { it.copy(searchLoading = true) }
-            runCatching { api.searchTracks(query) }
+            runCatching { api.search(query) }
                 .onSuccess { results ->
                     mutableState.update { it.copy(searchResults = results, searchLoading = false) }
                 }
@@ -127,6 +138,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 playlistTracks = null,
                 selectedAlbum = null,
                 albumTracks = null,
+                selectedArtist = null,
+                artistAlbums = null,
             )
         }
         loadLibrary(filter)
@@ -182,6 +195,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 playlistTracks = null,
                 selectedAlbum = null,
                 albumTracks = null,
+                selectedArtist = null,
+                artistAlbums = null,
             )
         }
         viewModelScope.launch {
@@ -202,6 +217,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 albumTracks = null,
                 selectedPlaylist = null,
                 playlistTracks = null,
+                selectedArtist = null,
+                artistAlbums = null,
             )
         }
         viewModelScope.launch {
@@ -215,6 +232,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openArtist(artist: SpotifyArtist) {
+        mutableState.update {
+            it.copy(
+                section = AppSection.LIBRARY,
+                selectedArtist = artist,
+                artistAlbums = null,
+                selectedAlbum = null,
+                albumTracks = null,
+                selectedPlaylist = null,
+                playlistTracks = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { api.artistAlbums(artist.id) }
+                .onSuccess { albums ->
+                    mutableState.update {
+                        if (it.selectedArtist?.id == artist.id) it.copy(artistAlbums = albums) else it
+                    }
+                }
+                .onFailure { showMessage(it.message ?: "Could not open this artist.") }
+        }
+    }
+
     fun closePlaylist() {
         mutableState.update {
             it.copy(
@@ -222,6 +262,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 playlistTracks = null,
                 selectedAlbum = null,
                 albumTracks = null,
+                selectedArtist = null,
+                artistAlbums = null,
             )
         }
     }

@@ -29,6 +29,22 @@ data class SpotifyTrack(
     val imageUrl: String?,
 )
 
+data class SpotifyArtist(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+)
+
+data class SpotifySearchResults(
+    val tracks: List<SpotifyTrack> = emptyList(),
+    val artists: List<SpotifyArtist> = emptyList(),
+    val albums: List<SpotifyAlbum> = emptyList(),
+    val playlists: List<SpotifyPlaylist> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+}
+
 data class SpotifyPlaylist(
     val id: String,
     val name: String,
@@ -47,6 +63,8 @@ data class SpotifyAlbum(
 
 enum class LibraryFilter { PLAYLISTS, ALBUMS, LIKED_SONGS }
 
+enum class SearchFilter { ALL, TRACKS, ARTISTS, ALBUMS, PLAYLISTS }
+
 enum class AppSection { PLAYER, SEARCH, LIBRARY }
 
 data class PlayerUiState(
@@ -58,7 +76,8 @@ data class PlayerUiState(
     val showLyrics: Boolean = false,
     val section: AppSection = AppSection.PLAYER,
     val searchQuery: String = "",
-    val searchResults: List<SpotifyTrack> = emptyList(),
+    val searchResults: SpotifySearchResults = SpotifySearchResults(),
+    val searchFilter: SearchFilter = SearchFilter.ALL,
     val searchLoading: Boolean = false,
     val playlists: List<SpotifyPlaylist> = emptyList(),
     val albums: List<SpotifyAlbum> = emptyList(),
@@ -68,6 +87,8 @@ data class PlayerUiState(
     val playlistTracks: List<SpotifyTrack>? = null,
     val selectedAlbum: SpotifyAlbum? = null,
     val albumTracks: List<SpotifyTrack>? = null,
+    val selectedArtist: SpotifyArtist? = null,
+    val artistAlbums: List<SpotifyAlbum>? = null,
     val selectedPlaylist: SpotifyPlaylist? = null,
     val message: String? = null,
 )

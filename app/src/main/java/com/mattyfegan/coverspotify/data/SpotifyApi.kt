@@ -13,66 +13,38 @@ class SpotifyApi(private val auth: SpotifyAuth) {
     private val httpClient = OkHttpClient()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun searchTracks(query: String): List<SpotifyTrack> {
-        if (query.isBlank()) return emptyList()
+    suspend fun search(query: String): SpotifySearchResults {
+        if (query.isBlank()) return SpotifySearchResults()
         val url = Uri.parse("$API_BASE/search").buildUpon()
-            .appendQueryParameter("type", "track")
+            .appendQueryParameter("type", "track,artist,album,playlist")
             .appendQueryParameter("limit", SEARCH_PAGE_SIZE.toString())
             .appendQueryParameter("q", query)
             .build()
         val response = request("GET", url.toString())
-        val items = response.optJSONObject("tracks")?.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            items.optJSONObject(index)?.toSpotifyTrack()
-        }
+        return SpotifySearchResults(
+            tracks = response.objects("tracks").mapNotNull { it.toSpotifyTrack() },
+            artists = response.objects("artists").mapNotNull { it.toSpotifyArtist() },
+            albums = response.objects("albums").mapNotNull { it.toSpotifyAlbum() },
+            playlists = response.objects("playlists").mapNotNull { it.toSpotifyPlaylist() },
+        )
     }
 
     suspend fun playlists(): List<SpotifyPlaylist> {
         val response = request("GET", "$API_BASE/me/playlists?limit=$PAGE_SIZE")
-        val items = response.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            val item = items.optJSONObject(index) ?: return@mapNotNull null
-            val images = item.optJSONArray("images")
-            SpotifyPlaylist(
-                id = item.optString("id"),
-                name = item.optString("name", "Untitled playlist"),
-                description = item.optString("description"),
-                imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
-                itemCount = item.optJSONObject("items")?.optInt("total")
-                    ?: item.optJSONObject("tracks")?.optInt("total")
-                    ?: 0,
-            )
-        }
+        return response.objects("items").mapNotNull { it.toSpotifyPlaylist() }
     }
 
     suspend fun albums(): List<SpotifyAlbum> {
         val response = request("GET", "$API_BASE/me/albums?limit=$PAGE_SIZE")
-        val items = response.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            val album = items.optJSONObject(index)?.optJSONObject("album") ?: return@mapNotNull null
-            val images = album.optJSONArray("images")
-            val artists = album.optJSONArray("artists")
-            SpotifyAlbum(
-                id = album.optString("id"),
-                name = album.optString("name", "Untitled album"),
-                artist = artists?.let { values ->
-                    (0 until values.length()).mapNotNull { values.optJSONObject(it)?.optString("name") }
-                        .filter(String::isNotBlank)
-                        .joinToString(", ")
-                }.orEmpty(),
-                imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
-                trackCount = album.optJSONObject("tracks")?.optInt("total") ?: album.optInt("total_tracks"),
-            )
+        return response.objects("items").mapNotNull { item ->
+            item.optJSONObject("album")?.toSpotifyAlbum()
         }
     }
 
     suspend fun savedTracks(): List<SpotifyTrack> {
         val response = request("GET", "$API_BASE/me/tracks?limit=$PAGE_SIZE")
-        val items = response.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            items.optJSONObject(index)?.optJSONObject("track")
-                ?.takeUnless { it.isNull("name") }
-                ?.toSpotifyTrack()
+        return response.objects("items").mapNotNull { item ->
+            item.optJSONObject("track")?.takeUnless { it.isNull("name") }?.toSpotifyTrack()
         }
     }
 
@@ -81,12 +53,9 @@ class SpotifyApi(private val auth: SpotifyAuth) {
             "GET",
             "$API_BASE/playlists/${Uri.encode(playlistId)}/items?limit=$PAGE_SIZE",
         )
-        val items = response.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            val item = items.optJSONObject(index) ?: return@mapNotNull null
+        return response.objects("items").mapNotNull { item ->
             (item.optJSONObject("item") ?: item.optJSONObject("track"))
-                ?.takeUnless { it.isNull("name") }
-                ?.toSpotifyTrack()
+                ?.takeUnless { it.isNull("name") }?.toSpotifyTrack()
         }
     }
 
@@ -95,10 +64,91 @@ class SpotifyApi(private val auth: SpotifyAuth) {
             "GET",
             "$API_BASE/albums/${Uri.encode(albumId)}/tracks?limit=$PAGE_SIZE",
         )
-        val items = response.optJSONArray("items") ?: return emptyList()
-        return (0 until items.length()).mapNotNull { index ->
-            items.optJSONObject(index)?.takeUnless { it.isNull("name") }?.toSpotifyTrack()
+        return response.objects("items").mapNotNull { item ->
+            item.takeUnless { it.isNull("name") }?.toSpotifyTrack()
         }
+    }
+
+    suspend fun artistAlbums(artistId: String): List<SpotifyAlbum> {
+        val url = Uri.parse("$API_BASE/artists/${Uri.encode(artistId)}/albums").buildUpon()
+            .appendQueryParameter("include_groups", "album,single")
+            .appendQueryParameter("limit", ARTIST_ALBUM_PAGE_SIZE.toString())
+            .build()
+        return request("GET", url.toString()).objects("items").mapNotNull { it.toSpotifyAlbum() }
+    }
+
+    private fun JSONObject.objects(key: String): List<JSONObject> {
+        val items = optJSONObject(key)?.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull(items::optJSONObject)
+    }
+
+    private fun JSONObject.toSpotifyArtist(): SpotifyArtist? {
+        val id = optString("id")
+        if (id.isBlank()) return null
+        val images = optJSONArray("images")
+        return SpotifyArtist(
+            id = id,
+            name = optString("name", "Unknown artist"),
+            imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
+        )
+    }
+
+    private fun JSONObject.toSpotifyAlbum(): SpotifyAlbum? {
+        val id = optString("id")
+        if (id.isBlank()) return null
+        val images = optJSONArray("images")
+        val artists = optJSONArray("artists")
+        val artistNames = if (artists == null) {
+            ""
+        } else {
+            (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name") }
+                .filter(String::isNotBlank)
+                .joinToString(", ")
+        }
+        return SpotifyAlbum(
+            id = id,
+            name = optString("name", "Untitled album"),
+            artist = artistNames,
+            imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
+            trackCount = optInt("total_tracks"),
+        )
+    }
+
+    private fun JSONObject.toSpotifyPlaylist(): SpotifyPlaylist? {
+        val id = optString("id")
+        if (id.isBlank()) return null
+        val images = optJSONArray("images")
+        return SpotifyPlaylist(
+            id = id,
+            name = optString("name", "Untitled playlist"),
+            description = optString("description"),
+            imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
+            itemCount = optJSONObject("items")?.optInt("total")
+                ?: optJSONObject("tracks")?.optInt("total")
+                ?: 0,
+        )
+    }
+
+    private fun JSONObject.toSpotifyTrack(): SpotifyTrack? {
+        val uri = optString("uri")
+        if (uri.isBlank()) return null
+        val albumObject = optJSONObject("album")
+        val images = albumObject?.optJSONArray("images")
+        val artists = optJSONArray("artists")
+        val artistNames = if (artists == null) {
+            ""
+        } else {
+            (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name") }
+                .filter(String::isNotBlank)
+                .joinToString(", ")
+        }
+        return SpotifyTrack(
+            uri = uri,
+            name = optString("name", "Unknown track"),
+            artist = artistNames.ifBlank { "Unknown artist" },
+            album = albumObject?.optString("name").orEmpty(),
+            imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
+        )
     }
 
     suspend fun addTrackToPlaylist(playlistId: String, trackUri: String) {
@@ -140,29 +190,10 @@ class SpotifyApi(private val auth: SpotifyAuth) {
         }
     }
 
-    private fun JSONObject.toSpotifyTrack(): SpotifyTrack {
-        val albumObject = optJSONObject("album")
-        val images = albumObject?.optJSONArray("images")
-        val artists = optJSONArray("artists")
-        val artistNames = if (artists == null) {
-            ""
-        } else {
-            (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name") }
-                .filter(String::isNotBlank)
-                .joinToString(", ")
-        }
-        return SpotifyTrack(
-            uri = optString("uri"),
-            name = optString("name", "Unknown track"),
-            artist = artistNames.ifBlank { "Unknown artist" },
-            album = albumObject?.optString("name").orEmpty(),
-            imageUrl = images?.optJSONObject(0)?.optString("url")?.takeIf(String::isNotBlank),
-        )
-    }
-
     private companion object {
         const val API_BASE = "https://api.spotify.com/v1"
         const val SEARCH_PAGE_SIZE = 10
         const val PAGE_SIZE = 50
+        const val ARTIST_ALBUM_PAGE_SIZE = 10
     }
 }
