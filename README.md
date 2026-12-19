@@ -1,8 +1,6 @@
 # Cover Spotify
 
-A personal Android cover-screen companion for the Galaxy Z Flip series. Spotify handles audio playback; this app supplies a compact player UI, album-art backdrop, local playback progress, Spotify search and playlist actions, and LRCLIB lyric lookup.
-
-> **Personal prototype:** Spotify's published [Developer Policy](https://developer.spotify.com/policy) prohibits integrating Spotify playback with lyrics and synchronizing recordings with lyrics. This repository implements the requested LRCLIB experiment, but private use and avoiding Google Play do not create an exception; Spotify may disable API access.
+A personal Android cover-screen companion for the Galaxy Z Flip series. Spotify handles audio playback; this app supplies a compact player UI, album-art backdrop, local playback progress, Spotify search, playlist actions, and queue controls.
 
 ## What is implemented
 
@@ -10,8 +8,7 @@ A personal Android cover-screen companion for the Galaxy Z Flip series. Spotify 
 - Spotify OAuth Authorization Code with PKCE for Web API access.
 - Multi-type search for tracks, artists, albums, and playlists, with artist/album/playlist detail browsing.
 - Playlist browsing, playlist item browsing, and adding search results to a playlist.
-- LRCLIB exact metadata lookup, search fallback, LRC timestamp parsing, and per-track local lyrics cache.
-- Full-bleed album-art background and a cover-screen-oriented player/lyrics/search/library interface.
+- Full-bleed album-art background and a cover-screen-oriented player/search/library interface.
 
 The Spotify app must be installed and signed in on the phone for App Remote playback. Available Web API features depend on Spotify's developer access tier, endpoint access, and account permissions.
 
@@ -44,11 +41,9 @@ On Windows, after configuring the SDK and Spotify client ID:
 .\gradlew.bat assembleDebug
 ```
 
-The initial test suite covers LRC parsing and active-line selection.
+The unit test suite can be run with the command above.
 
 ## Notes
 
 - Playback progress advances locally every 180 ms and is corrected from App Remote player-state updates; the app does not poll Spotify every second.
-- LRCLIB lyrics are cached in private app storage by Spotify track URI. Clearing app data removes that cache.
-- If no synced lyrics are found, the artwork remains the default view; plain lyrics are shown as static text when LRCLIB provides them.
 - Spotify platform policies and API availability can change. This prototype is not a full Spotify client and does not stream audio itself.
