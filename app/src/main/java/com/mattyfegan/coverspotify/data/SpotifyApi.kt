@@ -78,7 +78,7 @@ class SpotifyApi(private val auth: SpotifyAuth) {
     }
 
     private fun JSONObject.objects(key: String): List<JSONObject> {
-        val items = optJSONObject(key)?.optJSONArray("items") ?: return emptyList()
+        val items = optJSONArray(key) ?: optJSONObject(key)?.optJSONArray("items") ?: return emptyList()
         return (0 until items.length()).mapNotNull(items::optJSONObject)
     }
 
